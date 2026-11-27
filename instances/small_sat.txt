@@ -1,0 +1,8 @@
+# Malá splnitelná instance: cyklus C_6 s k = 3
+6 6 3
+1 2
+2 3
+3 4
+4 5
+5 6
+6 1

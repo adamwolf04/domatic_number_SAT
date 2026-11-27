@@ -1,0 +1,7 @@
+# Malá nesplnitelná instance: cyklus C_5 s k = 3 (d(C_5) = 2)
+5 5 3
+1 2
+2 3
+3 4
+4 5
+5 1

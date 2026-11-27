@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Domatic Number: převod do výrokové logiky (DIMACS CNF)."""
+
+import argparse
+
+
+def parse_instance(filepath, k_override=None):
+    """Formát: řádek 'n m k', pak hrany 'u v' (vrcholy 1..n), '#' je komentář."""
+    rows = []
+    with open(filepath, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                rows.append(line.split())
+
+    if not rows:
+        raise ValueError("Vstupní soubor neobsahuje hlavičku 'n m k'.")
+    n, m, k = map(int, rows[0][:3])
+    if n < 0 or m < 0 or k < 1:
+        raise ValueError("Neplatná hlavička 'n m k'.")
+
+    adj = {v: set() for v in range(1, n + 1)}
+    for row in rows[1:]:
+        u, v = map(int, row[:2])
+        if not (1 <= u <= n and 1 <= v <= n):
+            raise ValueError(f"Neplatná hrana {u} {v}.")
+        if u != v:
+            adj[u].add(v)
+            adj[v].add(u)
+
+    if k_override is not None:
+        if k_override < 1:
+            raise ValueError("Parametr k musí být alespoň 1.")
+        k = k_override
+
+    return n, adj, k
+
+
+def var_id(v, c, k):
+    # x_{v,c}: vrchol v je v množině D_c
+    return (v - 1) * k + c
+
+
+def encode_domatic_to_cnf(n, adj, k):
+    num_vars = n * k
+    clauses = []
+
+    if n == 0:
+        clauses.append([])
+        return num_vars, clauses
+
+    # každý vrchol je aspoň v jedné množině...
+    for v in range(1, n + 1):
+        clauses.append([var_id(v, c, k) for c in range(1, k + 1)])
+
+    # ...a nejvýš v jedné
+    for v in range(1, n + 1):
+        for c1 in range(1, k + 1):
+            for c2 in range(c1 + 1, k + 1):
+                clauses.append([-var_id(v, c1, k), -var_id(v, c2, k)])
+
+    # v N[v] musí být z každé množiny aspoň jeden vrchol
+    for v in range(1, n + 1):
+        closed_neighborhood = sorted(adj[v] | {v})
+        for c in range(1, k + 1):
+            clauses.append([var_id(u, c, k) for u in closed_neighborhood])
+
+    return num_vars, clauses
+
+
+def format_dimacs(num_vars, clauses):
+    lines = [f"p cnf {num_vars} {len(clauses)}"]
+    for clause in clauses:
+        lines.append(" ".join(map(str, clause)) + " 0")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Převod instance Domatic Number do DIMACS CNF")
+    parser.add_argument("input_file", help="soubor s instancí grafu")
+    parser.add_argument("-k", "--k-value", type=int, help="přepíše k ze vstupního souboru")
+    args = parser.parse_args()
+
+    n, adj, k = parse_instance(args.input_file, args.k_value)
+    num_vars, clauses = encode_domatic_to_cnf(n, adj, k)
+    print(format_dimacs(num_vars, clauses), end="")
+
+
+if __name__ == "__main__":
+    main()
