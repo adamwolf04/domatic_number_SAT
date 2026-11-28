@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Domatic Number: převod do výrokové logiky (DIMACS CNF)."""
+"""Domatic Number pomocí SAT solveru Glucose 4.2."""
 
 import argparse
+import os
+import subprocess
+import sys
+import tempfile
 
 
 def parse_instance(filepath, k_override=None):
@@ -75,15 +79,95 @@ def format_dimacs(num_vars, clauses):
     return "\n".join(lines) + "\n"
 
 
+def run_glucose(dimacs_str, solver_path, timeout=None):
+    """Vrací (is_sat, model, stdout solveru)."""
+    with tempfile.NamedTemporaryFile("w", suffix=".cnf", delete=False) as tmp:
+        tmp.write(dimacs_str)
+        cnf_path = tmp.name
+
+    try:
+        proc = subprocess.run([solver_path, "-model", cnf_path],
+                              capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        print(f"SAT solver '{solver_path}' nebyl nalezen. Zadejte správnou cestu přes --solver.",
+              file=sys.stderr)
+        sys.exit(1)
+    finally:
+        os.remove(cnf_path)
+
+    is_sat = None
+    model = []
+    for line in proc.stdout.splitlines():
+        if line.startswith("s "):
+            if "UNSATISFIABLE" in line:
+                is_sat = False
+            elif "SATISFIABLE" in line:
+                is_sat = True
+        elif line.startswith("v "):
+            for token in line[2:].split():
+                lit = int(token)
+                if lit != 0:
+                    model.append(lit)
+
+    # Glucose končí s kódem 10 = SAT, 20 = UNSAT
+    if is_sat is None:
+        if proc.returncode == 10:
+            is_sat = True
+        elif proc.returncode == 20:
+            is_sat = False
+
+    return is_sat, model, proc.stdout
+
+
+def decode_model(n, k, model):
+    true_vars = {lit for lit in model if lit > 0}
+    sets = [[] for _ in range(k)]
+
+    for v in range(1, n + 1):
+        for c in range(1, k + 1):
+            if var_id(v, c, k) in true_vars:
+                sets[c - 1].append(v)
+    return sets
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Převod instance Domatic Number do DIMACS CNF")
+    parser = argparse.ArgumentParser(description="Domatic Number pomocí SAT solveru Glucose 4.2")
     parser.add_argument("input_file", help="soubor s instancí grafu")
     parser.add_argument("-k", "--k-value", type=int, help="přepíše k ze vstupního souboru")
+    parser.add_argument("--solver", default="./glucose", help="cesta k binárce Glucose")
+    parser.add_argument("-c", "--print-cnf", action="store_true", help="vypíše formuli v DIMACS CNF")
+    parser.add_argument("-s", "--stats", action="store_true", help="vypíše výstup Glucose bez modelu")
+    parser.add_argument("--timeout", type=float, help="časový limit solveru v sekundách")
     args = parser.parse_args()
 
     n, adj, k = parse_instance(args.input_file, args.k_value)
     num_vars, clauses = encode_domatic_to_cnf(n, adj, k)
-    print(format_dimacs(num_vars, clauses), end="")
+    dimacs_str = format_dimacs(num_vars, clauses)
+
+    if args.print_cnf:
+        print(dimacs_str, end="")
+
+    try:
+        is_sat, model, raw_stdout = run_glucose(dimacs_str, args.solver, args.timeout)
+    except subprocess.TimeoutExpired:
+        print(f"TIMEOUT: SAT solver nedokončil výpočet v limitu {args.timeout} s.")
+        sys.exit(2)
+
+    if args.stats:
+        for line in raw_stdout.splitlines():
+            if not line.startswith("v "):
+                print(line)
+
+    if is_sat is True:
+        sets = decode_model(n, k, model)
+        print(f"SATISFIABLE: Graf má domatický rozklad velikosti k = {k}.")
+        for idx, s in enumerate(sets, start=1):
+            print(f"  D_{idx} (velikost {len(s)}): {s}")
+    elif is_sat is False:
+        print(f"UNSATISFIABLE: Graf nemá domatický rozklad velikosti k = {k}.")
+    else:
+        print("UNKNOWN: Nepodařilo se určit splnitelnost.", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
