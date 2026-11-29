@@ -45,7 +45,7 @@ def var_id(v, c, k):
     return (v - 1) * k + c
 
 
-def encode_domatic_to_cnf(n, adj, k):
+def encode_domatic_to_cnf(n, adj, k, symmetry_breaking=True):
     num_vars = n * k
     clauses = []
 
@@ -68,6 +68,17 @@ def encode_domatic_to_cnf(n, adj, k):
         closed_neighborhood = sorted(adj[v] | {v})
         for c in range(1, k + 1):
             clauses.append([var_id(u, c, k) for u in closed_neighborhood])
+
+    # symetrie: barvy číslujeme podle prvního výskytu v N[v*] (v* má nejmenší stupeň),
+    # takže i-tý vrchol N[v*] může mít jen barvy 1..i
+    if symmetry_breaking:
+        v_star = min(range(1, n + 1), key=lambda v: len(adj[v]))
+        neighborhood_order = [v_star] + sorted(adj[v_star])
+        for idx, u in enumerate(neighborhood_order, start=1):
+            if idx >= k:
+                break
+            for forbidden_c in range(idx + 1, k + 1):
+                clauses.append([-var_id(u, forbidden_c, k)])
 
     return num_vars, clauses
 
@@ -130,18 +141,41 @@ def decode_model(n, k, model):
     return sets
 
 
+def verify_solution(n, adj, k, sets):
+    if len(sets) != k:
+        return False
+
+    seen = set()
+    for s in sets:
+        s_set = set(s)
+        if not s_set:
+            return False
+        if seen & s_set:
+            return False
+        seen |= s_set
+
+        dominated = set(s_set)
+        for u in s_set:
+            dominated |= adj[u]
+        if len(dominated) != n:
+            return False
+
+    return len(seen) == n
+
+
 def main():
     parser = argparse.ArgumentParser(description="Domatic Number pomocí SAT solveru Glucose 4.2")
     parser.add_argument("input_file", help="soubor s instancí grafu")
     parser.add_argument("-k", "--k-value", type=int, help="přepíše k ze vstupního souboru")
     parser.add_argument("--solver", default="./glucose", help="cesta k binárce Glucose")
+    parser.add_argument("--no-symbreak", action="store_true", help="vypne rozbití symetrie")
     parser.add_argument("-c", "--print-cnf", action="store_true", help="vypíše formuli v DIMACS CNF")
     parser.add_argument("-s", "--stats", action="store_true", help="vypíše výstup Glucose bez modelu")
     parser.add_argument("--timeout", type=float, help="časový limit solveru v sekundách")
     args = parser.parse_args()
 
     n, adj, k = parse_instance(args.input_file, args.k_value)
-    num_vars, clauses = encode_domatic_to_cnf(n, adj, k)
+    num_vars, clauses = encode_domatic_to_cnf(n, adj, k, symmetry_breaking=not args.no_symbreak)
     dimacs_str = format_dimacs(num_vars, clauses)
 
     if args.print_cnf:
@@ -160,9 +194,13 @@ def main():
 
     if is_sat is True:
         sets = decode_model(n, k, model)
+        valid = verify_solution(n, adj, k, sets)
         print(f"SATISFIABLE: Graf má domatický rozklad velikosti k = {k}.")
         for idx, s in enumerate(sets, start=1):
             print(f"  D_{idx} (velikost {len(s)}): {s}")
+        if not valid:
+            print("VAROVÁNÍ: Dekódované řešení neprošlo kontrolou!", file=sys.stderr)
+            sys.exit(1)
     elif is_sat is False:
         print(f"UNSATISFIABLE: Graf nemá domatický rozklad velikosti k = {k}.")
     else:
